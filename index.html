@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PROJETO EXAUSTÃO (1988)</title>
+    
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <!-- Firebase V8 -->
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    
+    <!-- PeerJS -->
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        body, html { width: 100%; height: 100%; overflow: hidden; background-color: #000; font-family: 'Courier New', Courier, monospace; color: #c4b683; }
+        #canvas-container { width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
+
+        /* --- EFEITOS DE TV ANTIGA (CRT / VHS) --- */
+        .vhs-scanlines {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%);
+            background-size: 100% 4px; z-index: 10; pointer-events: none;
+            animation: moverLinhas 8s linear infinite; opacity: 0; transition: opacity 0.3s;
+        }
+        .tv-static {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            opacity: 0; z-index: 9; pointer-events: none;
+            background: url('data:image/svg+xml,%3Csvg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg"%3E%3Cfilter id="noiseFilter"%3E%3CfeTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" stitchTiles="stitch"/%3E%3C/filter%3E%3Crect width="100%25" height="100%25" filter="url(%23noiseFilter)"/%3E%3C/svg%3E');
+            transition: opacity 0.3s;
+        }
+        .vhs-active .vhs-scanlines { opacity: 1; }
+        .vhs-active .tv-static { opacity: 0.25; }
+
+        .vignette { position: absolute; top: 0; left: 0; width: 100%; height: 100%; box-shadow: inset 0 0 150px rgba(0,0,0,0.6); z-index: 11; pointer-events: none; }
+        @keyframes moverLinhas { 0% { background-position: 0 0; } 100% { background-position: 0 100%; } }
+
+        /* --- UI MULTIPLAYER & INTERAÇÃO --- */
+        #login-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #16140e; z-index: 100; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        #login-screen h1 { color: #ccb97c; font-size: 42px; margin-bottom: 20px; text-shadow: 2px 2px 0 #000; text-align: center;}
+        #login-screen input { padding: 15px; font-size: 18px; background: #2a251a; border: 1px solid #4a3f25; color: #c4b683; outline: none; margin-bottom: 20px; width: 300px; text-align: center; font-family: 'Courier New', Courier, monospace; }
+        #login-screen button { padding: 15px 30px; font-size: 18px; background: #3c331f; color: #ccb97c; border: 1px solid #695a34; cursor: pointer; font-family: 'Courier New', Courier, monospace; transition: 0.3s; }
+        #login-screen button:hover { background: #5c4e2b; }
+
+        #instruction-overlay { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.85); color: #c4b683; padding: 8px 16px; border-radius: 4px; font-size: 12px; z-index: 100; pointer-events: none; border: 1px solid #4a3f25; text-align: center; display: none; }
+        
+        .hud { position: absolute; top: 20px; left: 20px; color: #111; text-shadow: 0px 0px 2px #fff; font-size: 15px; z-index: 5; pointer-events: none; letter-spacing: 1px; display: none; line-height: 1.5; font-weight: bold;}
+        .crosshair { position: absolute; top: 50%; left: 50%; width: 4px; height: 4px; background: rgba(0, 0, 0, 0.7); transform: translate(-50%, -50%); border-radius: 50%; z-index: 5; display: none; }
+        #interaction-text { position: absolute; bottom: 25%; left: 50%; transform: translateX(-50%); font-size: 18px; color: #fff; text-shadow: 2px 2px 0 #000; display: none; z-index: 5; }
+
+        #mural-modal { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(22, 20, 14, 0.95); border: 2px solid #695a34; padding: 20px; z-index: 100; display: none; width: 60%; height: 60%; flex-direction: column; pointer-events: auto; font-family: 'Courier New', Courier, monospace; }
+        #mural-messages { flex-grow: 1; overflow-y: auto; margin-bottom: 10px; border: 1px solid #4a3f25; padding: 10px; background: rgba(0,0,0,0.5); color: #c4b683; }
+        .msg-entry { margin-bottom: 10px; border-bottom: 1px dashed #3c331f; padding-bottom: 5px; }
+        .msg-author { color: #ccb97c; font-weight: bold; }
+        #mural-input-container { display: flex; }
+        #mural-input { flex-grow: 1; padding: 10px; background: #2a251a; color: #c4b683; border: 1px solid #4a3f25; font-family: 'Courier New'; }
+        #mural-send, #mural-close { padding: 10px 20px; background: #3c331f; color: #ccb97c; border: 1px solid #4a3f25; cursor: pointer; font-family: 'Courier New'; margin-left: 10px; }
+        #mural-send:hover, #mural-close:hover { background: #5c4e2b; }
+
+        #floating-text { position: absolute; top: 15%; left: 50%; transform: translateX(-50%); font-size: 24px; color: #fff; text-shadow: 2px 2px 0 #000; opacity: 0; transition: opacity 1s; z-index: 30; pointer-events: none; text-align: center; }
+
+        /* Barras de HUD */
+        .hud-bar-container { width: 250px; height: 12px; background: #222; border: 1px solid #000; margin-top: 5px; margin-bottom: 15px; }
+        #toxicity-bar { width: 100%; height: 100%; background: #4caf50; transition: width 0.2s, background 0.5s; }
+        #purge-warning { color: #ff3333; font-weight: bold; font-size: 24px; position: absolute; top: 100px; left: 50%; transform: translateX(-50%); text-align: center; display: none; text-shadow: 0 0 10px #ff0000; animation: glitch 0.2s infinite; z-index: 20;}
+
+        body.shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
+        body.quake { animation: shake 2s infinite; }
+        @keyframes shake { 10%, 90% { transform: translate3d(-2px, 0, 0); } 20%, 80% { transform: translate3d(4px, 0, 0); } 30%, 50%, 70% { transform: translate3d(-8px, 0, 0); } 40%, 60% { transform: translate3d(8px, 0, 0); } }
+        
+        .glitch-effect { animation: glitch 0.2s infinite; }
+        @keyframes glitch { 0% { transform: translate(0) } 20% { transform: translate(-4px, 2px) } 40% { transform: translate(-2px, -2px) } 60% { transform: translate(4px, 2px) } 80% { transform: translate(2px, -2px) } 100% { transform: translate(0) } }
+
+        #dead-screen { position: absolute; top:0; left:0; width: 100%; height: 100%; background: #000; z-index: 500; display: none; color: #ff3333; justify-content: center; align-items: center; flex-direction: column; font-size: 28px; text-align:center;}
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <h1>PROJETO EXAUSTÃO (1988)</h1>
+        <p style="margin-bottom: 20px; max-width: 700px; text-align: center;">
+            O labirinto é uma estrutura biomecânica viva. O gás "Desintegração Conceitual" apaga sua existência da história.<br><br>
+            Sua missão: Colete 5 Placas de Circuito dos maquinários quebrados e reinicie o Terminal de Exaustão.<br>
+            Sua Garrafa possui Líquido de Âncora Real (3 Cargas). Use para não morrer, e reabasteça nos Galões de Água.
+        </p>
+        <input type="text" id="player-name" placeholder="Nº do Engenheiro..." autocomplete="off">
+        <button id="btn-login">INICIAR DESCIDA</button>
+    </div>
+
+    <div id="dead-screen">
+        <h2>DESINTEGRADO</h2>
+        <p style="font-size: 16px; margin-top: 10px; max-width: 500px;">Seu filtro zerou. Você foi apagado da história. Você agora é apenas um Fantasma na semente geométrica do mapa.</p>
+        <button onclick="location.reload()" style="margin-top: 20px; padding: 10px; background: #333; color: white; border: none; cursor:pointer;">Nova Vítima</button>
+    </div>
+
+    <div id="instruction-overlay">
+        Mover: <b>WASD</b> | Filtro VHS: <b>V</b> | Beber Água: <b>F</b> | Interagir: <b>E</b> | Pulso Sônico (Bater Parede): <b>Q</b>
+    </div>
+
+    <div class="hud" id="hud">
+        <div id="vhs-rec" style="color: #ff3333; font-weight: bold; display: none; margin-bottom: 10px;">● REC [AV-1]</div>
+        <div>DESINTEGRAÇÃO CONCEITUAL</div>
+        <div class="hud-bar-container"><div id="toxicity-bar"></div></div>
+        <div id="bottle-ui">GARRAFA DE ÂNCORA: 3/3 [F]</div>
+        <div id="scraps-ui" style="margin-top: 5px;">PLACAS DE CIRCUITO: 0/5</div>
+        <div id="chunk-info" style="font-size: 10px; margin-top: 10px; opacity: 0.5;">COORDENADA: 0 | 0</div>
+    </div>
+
+    <div id="purge-warning">
+        AVISO: EXAUSTORES ATIVADOS.<br>
+        PROCEDA PARA A PORTA DE PRESSÃO!
+    </div>
+
+    <div class="crosshair" id="crosshair"></div>
+    <div id="interaction-text">[E] Interagir</div>
+    <div id="floating-text"></div>
+
+    <div id="canvas-container"></div>
+    
+    <div class="vhs-scanlines" id="scanlines"></div>
+    <div class="tv-static" id="tv-static"></div>
+    <div class="vignette"></div>
+
+    <div id="mural-modal">
+        <h3 style="margin-top:0; color:#ccb97c;">Sinal de Ressonância Magnética (Galão)</h3>
+        <p style="font-size:12px; color:#aaa; margin-bottom: 10px;">A água recarregou seu filtro e reabasteceu sua Garrafa (3/3). Leia as pichações magnéticas.</p>
+        <div id="mural-messages">Carregando...</div>
+        <div id="mural-input-container">
+            <input type="text" id="mural-input" placeholder="Deixe um aviso...">
+            <button id="mural-send">Transmitir</button>
+        </div>
+        <div style="text-align: right; margin-top: 10px;">
+            <button id="mural-close">Sair do Terminal</button>
+        </div>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyATIrBetv08wIJhuZGiJXfQehhl_xf8aOM",
+            authDomain: "backroons-3cf60.firebaseapp.com",
+            databaseURL: "https://backroons-3cf60-default-rtdb.firebaseio.com",
+            projectId: "backroons-3cf60",
+            storageBucket: "backroons-3cf60.firebasestorage.app",
+            messagingSenderId: "925895887848",
+            appId: "1:925895887848:web:cd4c665508387c510ef25d"
+        };
+
+        const SEED_DO_MUNDO = 987654321;
+        const TAMANHO_CELULA = 5; 
+        const CELULAS_POR_CHUNK = 4; 
+        const TAMANHO_CHUNK = TAMANHO_CELULA * CELULAS_POR_CHUNK;
+        const LAYER_NORMAL = 0;
+        const LAYER_VHS = 1;
+
+        // --- Geração de Texturas Canvas (Backrooms Clássico) ---
+        function gerarTexturaParede() {
+            const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ccb97c'; ctx.fillRect(0, 0, 256, 256);
+            ctx.fillStyle = '#bfa96b'; for (let i = 0; i < 256; i += 16) { ctx.fillRect(i, 0, 3, 256); }
+            ctx.fillStyle = 'rgba(0,0,0,0.02)'; for (let i = 0; i < 1000; i++) { ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
+            const texture = new THREE.CanvasTexture(canvas); texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.RepeatWrapping;
+            return texture;
+        }
+
+        function gerarTexturaChao() {
+            const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#9c8851'; ctx.fillRect(0, 0, 128, 128); // Chão mais claro/carpete
+            for (let i = 0; i < 3000; i++) {
+                ctx.fillStyle = Math.random() > 0.5 ? '#806e3e' : '#b09b5f';
+                ctx.fillRect(Math.random() * 128, Math.random() * 128, 1, 1);
+            }
+            const texture = new THREE.CanvasTexture(canvas); texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.RepeatWrapping;
+            return texture;
+        }
+
+        function gerarTexturaTeto() {
+            const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#cfcaa7'; ctx.fillRect(0, 0, 256, 256);
+            ctx.strokeStyle = '#9e997a'; ctx.lineWidth = 2; ctx.strokeRect(0, 0, 256, 256);
+            const texture = new THREE.CanvasTexture(canvas); texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.RepeatWrapping;
+            return texture;
+        }
+
+        function gerarTexturaPorta() {
+            const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#5c3a21'; ctx.fillRect(0, 0, 128, 256); // Madeira escura
+            ctx.fillStyle = 'rgba(0,0,0,0.1)';
+            for(let i=0; i<128; i+=4) { ctx.fillRect(i, 0, 1, 256); } // Veios da madeira
+            // Maçaneta
+            ctx.fillStyle = '#cccccc'; ctx.beginPath(); ctx.arc(110, 128, 5, 0, Math.PI*2); ctx.fill();
+            const texture = new THREE.CanvasTexture(canvas);
+            return texture;
+        }
+
+        function randomGlobal(x, z, s) {
+            let hash = SEED_DO_MUNDO + x * 73856 + z * 19349 + s * 83492;
+            hash = Math.sin(hash) * 10000;
+            return hash - Math.floor(hash);
+        }
+
+        /**
+         * @class WorldManager
+         */
+        class WorldManager {
+            constructor(engine) {
+                this.engine = engine;
+                this.scene = engine.scene;
+                this.renderDistance = 2;
+                this.activeChunks = new Map();
+                
+                this.wallMaterial = new THREE.MeshLambertMaterial({ map: gerarTexturaParede() });
+                this.floorMaterial = new THREE.MeshLambertMaterial({ map: gerarTexturaChao() });
+                this.ceilingMaterial = new THREE.MeshLambertMaterial({ map: gerarTexturaTeto() });
+
+                // Modelos Primitivos Interagíveis
+                this.gallonGeo = new THREE.CylinderGeometry(0.5, 0.5, 1.2, 16);
+                this.gallonMat = new THREE.MeshLambertMaterial({ color: 0x3388ff });
+                this.scrapGeo = new THREE.BoxGeometry(0.4, 0.1, 0.3); // Forma de placa de circuito
+                this.scrapMat = new THREE.MeshLambertMaterial({ color: 0x00ff88 });
+                this.terminalGeo = new THREE.BoxGeometry(1.5, 2, 1);
+                this.terminalMat = new THREE.MeshLambertMaterial({ color: 0x112211 });
+
+                this.doorGeo = new THREE.BoxGeometry(1.5, 2.5, 0.15);
+                this.doorMat = new THREE.MeshLambertMaterial({ map: gerarTexturaPorta() });
+
+                // Geometrias do portal da porta
+                this.frameSideGeo = new THREE.BoxGeometry(1.75, 3.5, 0.2);
+                this.frameSideGeoV = new THREE.BoxGeometry(0.2, 3.5, 1.75);
+                this.frameTopGeo = new THREE.BoxGeometry(1.5, 1.0, 0.2);
+                this.frameTopGeoV = new THREE.BoxGeometry(0.2, 1.0, 1.5);
+
+                this.fixtureGeo = new THREE.BoxGeometry(1.2, 0.02, 0.3);
+                this.fixtureMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
+
+                this.colliders = [];
+                this.interactables = [];
+                
+                this.baseWallH = new THREE.BoxGeometry(TAMANHO_CELULA, 3.5, 0.2);
+                this.baseWallV = new THREE.BoxGeometry(0.2, 3.5, TAMANHO_CELULA);
+                
+                this.isPurgeActive = false;
+            }
+
+            update(playerPosition) {
+                const currentChunkX = Math.floor(playerPosition.x / TAMANHO_CHUNK);
+                const currentChunkZ = Math.floor(playerPosition.z / TAMANHO_CHUNK);
+
+                document.getElementById('chunk-info').innerText = `COORDENADA: ${currentChunkX} | ${currentChunkZ}`;
+
+                const chunksVisiveis = new Set();
+
+                for (let x = -this.renderDistance; x <= this.renderDistance; x++) {
+                    for (let z = -this.renderDistance; z <= this.renderDistance; z++) {
+                        const tx = currentChunkX + x;
+                        const tz = currentChunkZ + z;
+                        const chunkKey = `${tx},${tz}`;
+                        
+                        chunksVisiveis.add(chunkKey);
+                        if (!this.activeChunks.has(chunkKey)) this.generateChunk(tx, tz, chunkKey);
+                    }
+                }
+
+                for (let [key, chunk] of this.activeChunks.entries()) {
+                    if (!chunksVisiveis.has(key)) {
+                        chunk.destroy();
+                        this.activeChunks.delete(key);
+                    }
+                }
+                this.rebuildColliders();
+            }
+
+            generateChunk(cx, cz, key) {
+                const chunkGroup = new THREE.Group();
+                chunkGroup.position.set(cx * TAMANHO_CHUNK, 0, cz * TAMANHO_CHUNK);
+                this.scene.add(chunkGroup);
+
+                const floorGeo = new THREE.PlaneGeometry(TAMANHO_CHUNK, TAMANHO_CHUNK);
+                floorGeo.attributes.uv.array.forEach((v, i) => floorGeo.attributes.uv.array[i] = v * 4);
+                const floor = new THREE.Mesh(floorGeo, this.floorMaterial);
+                floor.rotation.x = -Math.PI / 2; floor.position.set(TAMANHO_CHUNK / 2, 0, TAMANHO_CHUNK / 2);
+                chunkGroup.add(floor);
+
+                const ceilingGeo = new THREE.PlaneGeometry(TAMANHO_CHUNK, TAMANHO_CHUNK);
+                ceilingGeo.attributes.uv.array.forEach((v, i) => ceilingGeo.attributes.uv.array[i] = v * 4);
+                const ceiling = new THREE.Mesh(ceilingGeo, this.ceilingMaterial);
+                ceiling.rotation.x = Math.PI / 2; ceiling.position.set(TAMANHO_CHUNK / 2, 3.5, TAMANHO_CHUNK / 2);
+                chunkGroup.add(ceiling);
+
+                const posH = [];
+                const posV = [];
+                const localInteractables = [];
+                const dynamicDoors = [];
+                const chunkLights = [];
+                const staticBoxes = []; // Colisores das molduras de porta
+                
+                const roomNoise = randomGlobal(cx, cz, 100);
+
+                for (let i = 0; i < CELULAS_POR_CHUNK; i++) {
+                    for (let j = 0; j < CELULAS_POR_CHUNK; j++) {
+                        const globalX = cx * CELULAS_POR_CHUNK + i;
+                        const globalZ = cz * CELULAS_POR_CHUNK + j;
+                        const px = i * TAMANHO_CELULA;
+                        const pz = j * TAMANHO_CELULA;
+
+                        const isSafeSpawn = Math.abs(globalX) <= 1 && Math.abs(globalZ) <= 1;
+                        let isRoom = (roomNoise > 0.7);
+
+                        let hasWallH = false;
+                        let hasWallV = false;
+
+                        if (!isSafeSpawn) {
+                            if (!isRoom && randomGlobal(globalX, globalZ, 1) > 0.6) {
+                                if (randomGlobal(globalX, globalZ, 7) > 0.95) {
+                                    this.buildDoorFrame(chunkGroup, px, pz, 'H', dynamicDoors, localInteractables, staticBoxes);
+                                } else {
+                                    hasWallH = true;
+                                    posH.push(new THREE.Vector3(px + TAMANHO_CELULA / 2, 1.75, pz + TAMANHO_CELULA));
+                                }
+                            }
+                            if (!isRoom && randomGlobal(globalX, globalZ, 2) > 0.6) {
+                                if (randomGlobal(globalX, globalZ, 8) > 0.95) {
+                                    this.buildDoorFrame(chunkGroup, px, pz, 'V', dynamicDoors, localInteractables, staticBoxes);
+                                } else {
+                                    hasWallV = true;
+                                    posV.push(new THREE.Vector3(px + TAMANHO_CELULA, 1.75, pz + TAMANHO_CELULA / 2));
+                                }
+                            }
+
+                            // Galões (Água = Âncora)
+                            let chanceGallon = isRoom ? 0.92 : 0.995;
+                            if (randomGlobal(globalX, globalZ, 3) > chanceGallon) {
+                                const gallon = new THREE.Mesh(this.gallonGeo, this.gallonMat);
+                                gallon.position.set(px + TAMANHO_CELULA/2, 0.6, pz + TAMANHO_CELULA/2);
+                                gallon.userData = { interactable: true, type: 'gallon' };
+                                chunkGroup.add(gallon);
+                                localInteractables.push(gallon);
+                                this.interactables.push(gallon);
+                            }
+                            
+                            // Sucata / Placa de Circuito
+                            if (randomGlobal(globalX, globalZ, 4) > 0.95) {
+                                const scrap = new THREE.Mesh(this.scrapGeo, this.scrapMat);
+                                scrap.position.set(px + TAMANHO_CELULA/2, 1.0, pz + TAMANHO_CELULA/2);
+                                scrap.userData = { interactable: true, type: 'scrap', id: `sc_${globalX}_${globalZ}` };
+                                chunkGroup.add(scrap);
+                                localInteractables.push(scrap);
+                                this.interactables.push(scrap);
+                            }
+
+                            // Terminal Central Fixo na coordenada próxima para teste
+                            if (globalX === 5 && globalZ === 5) {
+                                const terminal = new THREE.Mesh(this.terminalGeo, this.terminalMat);
+                                terminal.position.set(px + TAMANHO_CELULA/2, 1, pz + TAMANHO_CELULA/2);
+                                terminal.userData = { interactable: true, type: 'terminal' };
+                                chunkGroup.add(terminal);
+                                localInteractables.push(terminal);
+                                this.interactables.push(terminal);
+
+                                const tLight = new THREE.PointLight(0x00ff00, 1, 10);
+                                tLight.position.set(px + TAMANHO_CELULA/2, 2.5, pz + TAMANHO_CELULA/2);
+                                chunkGroup.add(tLight);
+                            }
+                        }
+
+                        // Decoração visual de lâmpadas (barato pra GPU, não tem cálculo de luz)
+                        if (!hasWallH && !hasWallV && randomGlobal(globalX, globalZ, 8) > 0.4) {
+                            const fixture = new THREE.Mesh(this.fixtureGeo, this.fixtureMat);
+                            fixture.position.set(px + TAMANHO_CELULA/2, 3.49, pz + TAMANHO_CELULA/2);
+                            chunkGroup.add(fixture);
+                        }
+                    }
+                }
+
+                // Otimização Massiva: Apenas 1 PointLight real por chunk para efeitos dramáticos/flicker
+                const light = new THREE.PointLight(0xfff5cc, 0.4, 25);
+                light.position.set(TAMANHO_CHUNK/2, 3.2, TAMANHO_CHUNK/2);
+                chunkGroup.add(light);
+                chunkLights.push({ obj: light, base: 0.4, offset: randomGlobal(cx, cz, 9) });
+
+                const dummy = new THREE.Object3D();
+                let instMeshH = null, instMeshV = null;
+                
+                if (posH.length > 0) {
+                    instMeshH = new THREE.InstancedMesh(this.baseWallH, this.wallMaterial, posH.length);
+                    posH.forEach((pos, i) => { dummy.position.copy(pos); dummy.updateMatrix(); instMeshH.setMatrixAt(i, dummy.matrix); });
+                    chunkGroup.add(instMeshH);
+                }
+                if (posV.length > 0) {
+                    instMeshV = new THREE.InstancedMesh(this.baseWallV, this.wallMaterial, posV.length);
+                    posV.forEach((pos, i) => { dummy.position.copy(pos); dummy.updateMatrix(); instMeshV.setMatrixAt(i, dummy.matrix); });
+                    chunkGroup.add(instMeshV);
+                }
+
+                this.activeChunks.set(key, {
+                    group: chunkGroup, posH: posH, posV: posV, doors: dynamicDoors, staticBoxes: staticBoxes,
+                    interactables: localInteractables, lights: chunkLights,
+                    destroy: () => {
+                        this.scene.remove(chunkGroup);
+                        localInteractables.forEach(obj => { this.interactables = this.interactables.filter(i => i !== obj); });
+                        chunkGroup.traverse((obj) => { if (obj.geometry) obj.geometry.dispose(); });
+                    }
+                });
+            }
+
+            buildDoorFrame(group, px, pz, orient, dynamicDoors, localInteractables, staticBoxes) {
+                const isH = orient === 'H';
+                const mat = this.wallMaterial;
+                
+                const baseZ = isH ? pz + TAMANHO_CELULA : pz + TAMANHO_CELULA/2;
+                const baseX = isH ? px + TAMANHO_CELULA/2 : px + TAMANHO_CELULA;
+
+                const left = new THREE.Mesh(isH ? this.frameSideGeo : this.frameSideGeoV, mat);
+                left.position.set(isH ? px + 0.875 : baseX, 1.75, isH ? baseZ : pz + 0.875);
+                group.add(left);
+                
+                const right = new THREE.Mesh(isH ? this.frameSideGeo : this.frameSideGeoV, mat);
+                right.position.set(isH ? px + 4.125 : baseX, 1.75, isH ? baseZ : pz + 4.125);
+                group.add(right);
+
+                const top = new THREE.Mesh(isH ? this.frameTopGeo : this.frameTopGeoV, mat);
+                top.position.set(baseX, 3.0, baseZ);
+                group.add(top);
+
+                const doorPivot = new THREE.Group();
+                doorPivot.position.set(isH ? px + 1.75 : baseX, 0, isH ? baseZ : pz + 1.75);
+                if (!isH) doorPivot.rotation.y = Math.PI / 2;
+                
+                const doorMesh = new THREE.Mesh(this.doorGeo, this.doorMat);
+                doorMesh.position.set(0.75, 1.25, 0);
+                doorPivot.add(doorMesh);
+                doorMesh.userData = { interactable: true, type: 'door', parent: doorPivot, open: false };
+                
+                group.add(doorPivot);
+                localInteractables.push(doorMesh);
+                this.engine.worldManager.interactables.push(doorMesh);
+                dynamicDoors.push(doorMesh);
+
+                left.updateMatrixWorld(true); right.updateMatrixWorld(true);
+                staticBoxes.push(new THREE.Box3().setFromObject(left));
+                staticBoxes.push(new THREE.Box3().setFromObject(right));
+            }
+
+            triggerPurge() {
+                if (this.isPurgeActive) return;
+                this.isPurgeActive = true;
+                
+                document.getElementById('purge-warning').style.display = 'block';
+                document.body.classList.add('quake');
+
+                // Transição do cenário: Névoa vira vermelha/escura e densa
+                this.engine.scene.fog.color.setHex(0x550000);
+                this.engine.scene.fog.density = 0.08; 
+
+                this.engine.audio.startPurgeSiren();
+            }
+
+            animateFlicker(time) {
+                for (let chunk of this.activeChunks.values()) {
+                    if (chunk.lights) {
+                        chunk.lights.forEach(l => {
+                            if (this.isPurgeActive) {
+                                l.obj.color.setHex(0xff3333);
+                                l.obj.intensity = Math.random() > 0.5 ? 2 : 0;
+                            } else {
+                                let wave = Math.sin(time * 40 + l.offset * 100) * 0.04;
+                                let glitch = 0; let rand = Math.random();
+                                if (rand > 0.985) glitch = -0.45; else if (rand > 0.96) glitch = -0.15;
+                                l.obj.intensity = Math.max(0.1, l.base + wave + glitch);
+                            }
+                        });
+                    }
+                }
+            }
+
+            rebuildColliders() {
+                this.colliders = [];
+                const wallSizeH = new THREE.Vector3(TAMANHO_CELULA, 3.5, 0.2);
+                const wallSizeV = new THREE.Vector3(0.2, 3.5, TAMANHO_CELULA);
+                const doorSize = new THREE.Vector3(1.5, 2.5, 0.15);
+
+                for (let [key, chunk] of this.activeChunks.entries()) {
+                    const cx = parseInt(key.split(',')[0]) * TAMANHO_CHUNK;
+                    const cz = parseInt(key.split(',')[1]) * TAMANHO_CHUNK;
+
+                    if (chunk.posH) chunk.posH.forEach(pos => { this.colliders.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx + pos.x, pos.y, cz + pos.z), wallSizeH)); });
+                    if (chunk.posV) chunk.posV.forEach(pos => { this.colliders.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx + pos.x, pos.y, cz + pos.z), wallSizeV)); });
+                    
+                    if (chunk.staticBoxes) {
+                        chunk.staticBoxes.forEach(box => {
+                            const offsetBox = box.clone();
+                            offsetBox.translate(new THREE.Vector3(cx, 0, cz));
+                            this.colliders.push(offsetBox);
+                        });
+                    }
+
+                    chunk.doors.forEach(door => {
+                        if (!door.userData.open) {
+                            door.updateMatrixWorld(true);
+                            const box = new THREE.Box3().setFromObject(door);
+                            this.colliders.push(box);
+                        }
+                    });
+                }
+            }
+        }
+
+        /**
+         * @class LocalPlayer
+         */
+        class LocalPlayer {
+            constructor(engine) {
+                this.engine = engine;
+                this.camera = engine.camera;
+                
+                this.moveSpeed = 0.09;
+                this.keys = { w: false, a: false, s: false, d: false };
+                
+                this.pitch = 0; this.yaw = 0; this.mouseSensitivity = 0.0025;
+                this.isMouseDown = false; this.playerRadius = 0.3;
+
+                this.bobTimer = 0; this.tiltZ = 0; this.alturaOlhosBase = 1.7;
+                
+                // Sobrevivência (Nível de Desintegração)
+                this.toxicity = 100;
+                this.bottleCharges = 3;
+                this.scraps = 0;
+                this.isDead = false;
+
+                // Não há mais lanterna! Apenas luz ambiente.
+                engine.scene.add(this.camera);
+                this.initListeners();
+                this.updateUI();
+            }
+
+            initListeners() {
+                window.addEventListener('keydown', (e) => this.handleKey(e.code, true));
+                window.addEventListener('keyup', (e) => this.handleKey(e.code, false));
+                window.addEventListener('mousedown', () => this.isMouseDown = true);
+                window.addEventListener('mouseup', () => this.isMouseDown = false);
+                window.addEventListener('mousemove', (e) => this.onMouseMove(e));
+            }
+
+            handleKey(code, isPressed) {
+                if(code === 'KeyW' || code === 'ArrowUp') this.keys.w = isPressed;
+                if(code === 'KeyS' || code === 'ArrowDown') this.keys.s = isPressed;
+                if(code === 'KeyA' || code === 'ArrowLeft') this.keys.a = isPressed;
+                if(code === 'KeyD' || code === 'ArrowRight') this.keys.d = isPressed;
+                
+                // Beber Água (Âncora)
+                if(code === 'KeyF' && isPressed) {
+                    if (this.bottleCharges > 0 && this.toxicity < 100) {
+                        this.bottleCharges--;
+                        this.toxicity = 100;
+                        this.engine.interaction.showFloatingText("* LÍQUIDO DE ÂNCORA INGERIDO *");
+                        this.updateUI();
+                    } else if (this.bottleCharges <= 0) {
+                        this.engine.interaction.showFloatingText("GARRAFA VAZIA");
+                    }
+                }
+            }
+
+            onMouseMove(e) {
+                if (!this.engine.isPointerLocked && !this.isMouseDown) return;
+                this.yaw -= e.movementX * this.mouseSensitivity;
+                this.pitch -= e.movementY * this.mouseSensitivity;
+                this.pitch = Math.max(-Math.PI / 2 + 0.1, Math.min(Math.PI / 2 - 0.1, this.pitch));
+            }
+
+            checkCollision(targetPos, colliders) {
+                const playerBox = new THREE.Box3(
+                    new THREE.Vector3(targetPos.x - this.playerRadius, 0.2, targetPos.z - this.playerRadius),
+                    new THREE.Vector3(targetPos.x + this.playerRadius, 3.2, targetPos.z + this.playerRadius)
+                );
+                for (let i = 0; i < colliders.length; i++) { if (playerBox.intersectsBox(colliders[i])) return true; }
+                return false;
+            }
+
+            updateUI() {
+                document.getElementById('bottle-ui').innerText = `GARRAFA DE ÂNCORA: ${this.bottleCharges}/3 [F]`;
+                document.getElementById('scraps-ui').innerText = `PLACAS DE CIRCUITO: ${this.scraps}/5`;
+                const tBar = document.getElementById('toxicity-bar');
+                tBar.style.width = Math.max(0, this.toxicity) + '%';
+                if (this.toxicity < 30) tBar.style.background = '#f44336'; else if (this.toxicity < 60) tBar.style.background = '#ff9800'; else tBar.style.background = '#4caf50';
+            }
+
+            update(colliders) {
+                if(this.isDead) return;
+
+                let drainRate = this.engine.worldManager.isPurgeActive ? 0.15 : 0.03;
+                this.toxicity -= drainRate;
+                if (this.toxicity <= 0) {
+                    this.isDead = true; document.exitPointerLock(); document.getElementById('dead-screen').style.display = 'flex';
+                }
+                this.updateUI();
+
+                const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion); forward.y = 0; forward.normalize();
+                const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion); right.y = 0; right.normalize();
+
+                const moveDir = new THREE.Vector3();
+                if (this.keys.w) moveDir.add(forward); if (this.keys.s) moveDir.sub(forward);
+                if (this.keys.d) moveDir.add(right); if (this.keys.a) moveDir.sub(right);
+                
+                const estaMovendo = moveDir.lengthSq() > 0;
+                let targetTilt = 0; if (this.keys.a) targetTilt = 0.05; if (this.keys.d) targetTilt = -0.05;
+                this.tiltZ = THREE.MathUtils.lerp(this.tiltZ, targetTilt, 0.1);
+
+                if (estaMovendo) {
+                    moveDir.normalize(); this.bobTimer += 0.18; 
+                    this.camera.position.y = this.alturaOlhosBase + Math.sin(this.bobTimer) * 0.04;
+                    this.engine.network.sendPosition(this.camera.position, this.yaw);
+                } else {
+                    this.bobTimer = 0; this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, this.alturaOlhosBase, 0.1);
+                }
+                
+                this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, this.tiltZ, 'YXZ'));
+
+                const testX = this.camera.position.clone(); testX.x += moveDir.x * this.moveSpeed;
+                if (!this.checkCollision(testX, colliders)) this.camera.position.x = testX.x;
+                const testZ = this.camera.position.clone(); testZ.z += moveDir.z * this.moveSpeed;
+                if (!this.checkCollision(testZ, colliders)) this.camera.position.z = testZ.z;
+            }
+        }
+
+        class RemotePlayer {
+            constructor(id, scene, name) {
+                this.id = id; this.targetPos = new THREE.Vector3(); this.targetRotY = 0;
+                const geo = new THREE.CylinderGeometry(0.4, 0.4, 1.8, 16);
+                const mat = new THREE.MeshLambertMaterial({ color: 0x883333 });
+                this.mesh = new THREE.Mesh(geo, mat);
+                const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 64;
+                const ctx = canvas.getContext('2d'); ctx.fillStyle = '#ccb97c'; ctx.font = '24px Courier New'; ctx.textAlign = 'center'; ctx.fillText(name || id.substr(0,4), 128, 40);
+                const spriteMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false });
+                this.sprite = new THREE.Sprite(spriteMat); this.sprite.position.y = 1.3; this.mesh.add(this.sprite);
+                scene.add(this.mesh);
+            }
+            updateTarget(pos, rotY) { this.targetPos.copy(pos); this.targetPos.y = pos.y - 0.9; this.targetRotY = rotY; }
+            updateLerp() { this.mesh.position.lerp(this.targetPos, 0.15); this.mesh.rotation.y += (this.targetRotY - this.mesh.rotation.y) * 0.15; }
+            remove(scene) { scene.remove(this.mesh); }
+        }
+
+        class NetworkManager {
+            constructor(engine, db, playerName) {
+                this.engine = engine; this.db = db; this.playerName = playerName;
+                this.playersRef = this.db.ref('backrooms/players');
+                this.muralRef = this.db.ref('backrooms/mural');
+                this.localId = 'p_' + Math.floor(Math.random()*10000000).toString(16);
+                this.peer = new Peer(this.localId);
+                this.connections = {}; this.lastSendTime = 0;
+                this.setupPeer();
+            }
+            setupPeer() {
+                this.peer.on('open', (id) => {
+                    this.playersRef.child(this.localId).set({ name: this.playerName, timestamp: firebase.database.ServerValue.TIMESTAMP });
+                    this.playersRef.child(this.localId).onDisconnect().remove();
+                    this.playersRef.on('child_added', (snap) => { if (snap.key !== this.localId) this.connectToPeer(snap.key, snap.val().name); });
+                    this.playersRef.on('child_removed', (snap) => { this.engine.removeRemotePlayer(snap.key); });
+                    
+                    this.db.ref('backrooms/events/exorcism').on('child_added', (snap) => {
+                        const ed = snap.val();
+                        if(ed.sender !== this.localId) {
+                            if(this.engine.player.camera.position.distanceTo(new THREE.Vector3(ed.x, ed.y, ed.z)) < 30) {
+                                document.body.classList.add('shake'); setTimeout(() => document.body.classList.remove('shake'), 500);
+                            }
+                        }
+                        snap.ref.remove();
+                    });
+
+                    this.db.ref('backrooms/events/purge').on('value', (snap) => {
+                        if(snap.val() === true) this.engine.worldManager.triggerPurge();
+                    });
+                });
+                this.peer.on('connection', (conn) => { this.setupConnection(conn, "Equipe Alpha"); });
+            }
+            connectToPeer(peerId, name) {
+                const conn = this.peer.connect(peerId);
+                conn.on('open', () => { this.setupConnection(conn, name); });
+            }
+            setupConnection(conn, name) {
+                this.connections[conn.peer] = conn;
+                this.engine.addRemotePlayer(conn.peer, name);
+                conn.on('data', (data) => { if (data.type === 'move') this.engine.updateRemotePlayer(conn.peer, data.pos, data.rot); });
+                conn.on('close', () => { this.engine.removeRemotePlayer(conn.peer); delete this.connections[conn.peer]; });
+            }
+            sendPosition(pos, rotY) {
+                const now = Date.now(); if (now - this.lastSendTime < 250) return; this.lastSendTime = now;
+                const payload = { type: 'move', pos: { x: pos.x, y: pos.y, z: pos.z }, rot: rotY };
+                for (let peerId in this.connections) { if (this.connections[peerId].open) this.connections[peerId].send(payload); }
+            }
+            loadMuralMessages() {
+                const muralEl = document.getElementById('mural-messages'); muralEl.innerHTML = "Lendo frequências magnéticas...";
+                this.muralRef.limitToLast(20).once('value', (snap) => {
+                    muralEl.innerHTML = "";
+                    snap.forEach(child => { const m = child.val(); muralEl.innerHTML += `<div class="msg-entry"><span class="msg-author">[${m.author}]</span>: ${m.text}</div>`; });
+                    muralEl.scrollTop = muralEl.scrollHeight;
+                });
+            }
+            sendMuralMessage(text) {
+                this.muralRef.push({ author: this.playerName, text: text, time: firebase.database.ServerValue.TIMESTAMP });
+                this.loadMuralMessages();
+            }
+            sendExorcismEvent(pos) { this.db.ref('backrooms/events/exorcism').push({ sender: this.localId, x: pos.x, y: pos.y, z: pos.z }); }
+            triggerGlobalPurge() { this.db.ref('backrooms/events/purge').set(true); }
+        }
+
+        class InteractionManager {
+            constructor(engine) {
+                this.engine = engine; this.raycaster = new THREE.Raycaster(); this.center = new THREE.Vector2(0, 0); this.vhsActive = false;
+                this.setupListeners();
+            }
+            setupListeners() {
+                window.addEventListener('keydown', (e) => {
+                    if (e.code === 'KeyE') this.interact();
+                    if (e.code === 'KeyV') this.toggleVHS();
+                    if (e.code === 'KeyQ') this.exorcismHit();
+                });
+                document.getElementById('mural-close').addEventListener('click', () => {
+                    document.getElementById('mural-modal').style.display = 'none';
+                    if (this.engine.renderer.domElement.requestPointerLock) this.engine.renderer.domElement.requestPointerLock();
+                });
+                document.getElementById('mural-send').addEventListener('click', () => {
+                    const input = document.getElementById('mural-input');
+                    if(input.value.trim() !== "") { this.engine.network.sendMuralMessage(input.value.trim()); input.value = ""; }
+                });
+            }
+            update() {
+                this.raycaster.setFromCamera(this.center, this.engine.camera);
+                this.raycaster.layers.set(LAYER_NORMAL); if (this.vhsActive) this.raycaster.layers.enable(LAYER_VHS);
+                const intersects = this.raycaster.intersectObjects(this.engine.worldManager.interactables);
+                const interactionText = document.getElementById('interaction-text');
+                if (intersects.length > 0 && intersects[0].distance < 4) {
+                    this.currentHover = intersects[0].object; interactionText.style.display = 'block';
+                } else { this.currentHover = null; interactionText.style.display = 'none'; }
+
+                this.engine.worldManager.interactables.forEach(obj => {
+                    if (obj.userData.type === 'scrap') { obj.rotation.y += 0.02; obj.rotation.x += 0.01; }
+                    if (obj.userData.type === 'door' && obj.userData.open) {
+                        obj.userData.parent.rotation.y = THREE.MathUtils.lerp(obj.userData.parent.rotation.y, Math.PI / 2, 0.1);
+                    } else if (obj.userData.type === 'door' && !obj.userData.open) {
+                        obj.userData.parent.rotation.y = THREE.MathUtils.lerp(obj.userData.parent.rotation.y, 0, 0.1);
+                    }
+                });
+            }
+            interact() {
+                if (!this.currentHover) return;
+                const data = this.currentHover.userData;
+
+                if (data.type === 'gallon') {
+                    this.engine.player.toxicity = 100;
+                    this.engine.player.bottleCharges = 3;
+                    this.engine.player.updateUI();
+                    document.exitPointerLock();
+                    document.getElementById('mural-modal').style.display = 'flex';
+                    this.engine.network.loadMuralMessages();
+                } 
+                else if (data.type === 'scrap') {
+                    this.engine.player.scraps++;
+                    this.engine.player.updateUI();
+                    this.showFloatingText("PLACA DE CIRCUITO ENCONTRADA");
+                    this.currentHover.parent.remove(this.currentHover);
+                    this.engine.worldManager.interactables = this.engine.worldManager.interactables.filter(i => i !== this.currentHover);
+                    this.currentHover = null;
+                }
+                else if (data.type === 'door') {
+                    data.open = !data.open; 
+                    this.engine.worldManager.rebuildColliders(); 
+                }
+                else if (data.type === 'terminal') {
+                    if (this.engine.player.scraps >= 5) {
+                        this.showFloatingText("SISTEMA DE EXAUSTÃO REATIVADO. A PURGA COMEÇOU.");
+                        this.engine.network.triggerGlobalPurge();
+                    } else {
+                        this.showFloatingText(`SISTEMA REQUER 5 PLACAS (VOCÊ TEM ${this.engine.player.scraps})`);
+                    }
+                }
+            }
+            toggleVHS() {
+                this.vhsActive = !this.vhsActive;
+                if (this.vhsActive) {
+                    this.engine.camera.layers.enable(LAYER_VHS);
+                    document.body.classList.add('vhs-active');
+                    document.getElementById('vhs-rec').style.display = 'block';
+                } else {
+                    this.engine.camera.layers.disable(LAYER_VHS);
+                    document.body.classList.remove('vhs-active');
+                    document.getElementById('vhs-rec').style.display = 'none';
+                }
+            }
+            exorcismHit() {
+                this.showFloatingText("* PULSO ACÚSTICO ENVIADO *");
+                this.engine.network.sendExorcismEvent(this.engine.player.camera.position);
+                document.body.classList.add('shake'); setTimeout(() => document.body.classList.remove('shake'), 500);
+            }
+            showFloatingText(text) {
+                const el = document.getElementById('floating-text'); el.innerText = text; el.style.opacity = 1;
+                setTimeout(() => { el.style.opacity = 0; }, 3000);
+            }
+        }
+
+        class AudioManager {
+            constructor(camera) {
+                this.listener = new THREE.AudioListener();
+                camera.add(this.listener);
+                this.initFluorescentHum();
+            }
+            initFluorescentHum() {
+                this.ctx = this.listener.context;
+                document.addEventListener('click', () => this.ctx.resume(), {once:true});
+                this.osc = this.ctx.createOscillator();
+                this.gain = this.ctx.createGain();
+                this.osc.type = 'sawtooth'; this.osc.frequency.value = 50; 
+                this.osc.connect(this.gain); this.gain.connect(this.listener.getInput());
+                this.gain.gain.value = 0.015; 
+                this.osc.start();
+            }
+            startPurgeSiren() {
+                this.osc.type = 'square';
+                this.osc.frequency.value = 150;
+                this.gain.gain.value = 0.1;
+                setInterval(() => { this.osc.frequency.value = this.osc.frequency.value === 150 ? 100 : 150; }, 1000);
+            }
+        }
+
+        class Engine {
+            constructor(playerName, db) {
+                this.container = document.getElementById('canvas-container');
+                this.scene = new THREE.Scene();
+                // A cor do fog volta pro amarelo da textura, criando iluminação clara das Backrooms
+                this.scene.fog = new THREE.FogExp2(0xbfa96b, 0.04); 
+
+                this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 75);
+                this.camera.position.set(2.5, 1.7, 2.5); 
+                this.camera.layers.enable(LAYER_NORMAL);
+
+                this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(1);
+                this.renderer.setClearColor(this.scene.fog.color);
+                this.container.appendChild(this.renderer.domElement);
+
+                // Aumentando a iluminação base para suavizar, mas mantendo mistério e aliviando GPU
+                const ambientLight = new THREE.AmbientLight(0xfff9e6, 0.9);
+                this.scene.add(ambientLight);
+                
+                this.worldManager = new WorldManager(this);
+                this.player = new LocalPlayer(this);
+                this.network = new NetworkManager(this, db, playerName);
+                this.interaction = new InteractionManager(this);
+                this.audio = new AudioManager(this.camera);
+
+                this.remotePlayers = new Map();
+                
+                this.isPointerLocked = false;
+                this.renderer.domElement.addEventListener('click', () => {
+                    if (document.getElementById('mural-modal').style.display !== 'flex' && !this.player.isDead) {
+                        this.renderer.domElement.requestPointerLock();
+                    }
+                });
+                document.addEventListener('pointerlockchange', () => { this.isPointerLocked = (document.pointerLockElement === this.renderer.domElement); });
+                window.addEventListener('resize', () => {
+                    this.camera.aspect = window.innerWidth / window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                });
+
+                this.animate();
+            }
+
+            addRemotePlayer(id, name) { if (!this.remotePlayers.has(id)) this.remotePlayers.set(id, new RemotePlayer(id, this.scene, name)); }
+            updateRemotePlayer(id, pos, rotY) { const rp = this.remotePlayers.get(id); if (rp) rp.updateTarget(pos, rotY); }
+            removeRemotePlayer(id) { const rp = this.remotePlayers.get(id); if (rp) { rp.remove(this.scene); this.remotePlayers.delete(id); } }
+
+            animate() {
+                requestAnimationFrame(() => this.animate());
+                const tempoSegundos = performance.now() * 0.001;
+
+                if (this.isPointerLocked || this.player.isMouseDown) {
+                    this.player.update(this.worldManager.colliders);
+                    this.interaction.update();
+                }
+                
+                this.worldManager.update(this.camera.position);
+                this.worldManager.animateFlicker(tempoSegundos);
+
+                this.remotePlayers.forEach(rp => rp.updateLerp());
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+
+        window.onload = () => {
+            let db;
+            try {
+                if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+                db = firebase.database();
+            } catch(e) { db = { ref: () => ({ child: () => ({ set:()=>{}, onDisconnect:()=>({remove:()=>{}}) }), on: ()=>{}, push: ()=>{}, limitToLast: ()=>({once: ()=>{}}), set:()=>{} }) }; }
+
+            const loginScreen = document.getElementById('login-screen');
+            const inputName = document.getElementById('player-name');
+            const savedName = localStorage.getItem('backrooms_name');
+            if(savedName) inputName.value = savedName;
+
+            document.getElementById('btn-login').addEventListener('click', () => {
+                const name = inputName.value.trim();
+                if(name === "") return;
+                localStorage.setItem('backrooms_name', name);
+                loginScreen.style.display = 'none';
+                
+                document.getElementById('instruction-overlay').style.display = 'block';
+                document.getElementById('hud').style.display = 'block';
+                document.getElementById('crosshair').style.display = 'block';
+
+                window.gameEngine = new Engine(name, db);
+            });
+        };
+    </script>
+</body>
+</html>
