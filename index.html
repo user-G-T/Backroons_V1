@@ -130,6 +130,10 @@
     <div id="interaction-text">[E] Interagir</div>
     <div id="floating-text"></div>
 
+    <div id="admin-console" style="display: none; position: absolute; bottom: 0; left: 0; width: 100%; background: rgba(0,20,0,0.9); border-top: 2px solid #0f0; z-index: 200; padding: 10px; font-family: monospace;">
+        <input type="text" id="admin-input" placeholder="Comando (/tp terminal, /god, /give, /speed, /purge)..." style="width: 100%; padding: 5px; background: transparent; color: #0f0; border: none; font-family: monospace; outline: none; font-size: 16px;">
+    </div>
+
     <div id="mobile-controls">
         <div id="look-zone"></div>
         <div id="joystick-zone"><div id="joystick-knob"></div></div>
@@ -169,7 +173,7 @@
             appId: "1:925895887848:web:cd4c665508387c510ef25d"
         };
 
-        const SEED_DO_MUNDO = 987654671;
+        const SEED_DO_MUNDO = 987654321;
         const TAMANHO_CELULA = 5; 
         const CELULAS_POR_CHUNK = 4; 
         const TAMANHO_CHUNK = TAMANHO_CELULA * CELULAS_POR_CHUNK;
@@ -388,6 +392,22 @@
                                 tLight.position.set(px + TAMANHO_CELULA/2, 2.5, pz + TAMANHO_CELULA/2);
                                 chunkGroup.add(tLight);
                             }
+
+                            // Porta de Pressão (Saída Final) a 300 metros de distância (cx=60)
+                            if (globalX === 60 && globalZ === 60) {
+                                const exitGeo = new THREE.BoxGeometry(3, 4, 0.5);
+                                const exitMat = new THREE.MeshLambertMaterial({ color: 0x555555 });
+                                const exitDoor = new THREE.Mesh(exitGeo, exitMat);
+                                exitDoor.position.set(px + TAMANHO_CELULA/2, 2, pz + TAMANHO_CELULA/2);
+                                exitDoor.userData = { interactable: true, type: 'exit' };
+                                chunkGroup.add(exitDoor);
+                                localInteractables.push(exitDoor);
+                                this.interactables.push(exitDoor);
+
+                                const eLight = new THREE.PointLight(0xff0000, 1, 15);
+                                eLight.position.set(px + TAMANHO_CELULA/2, 3, pz + TAMANHO_CELULA/2);
+                                chunkGroup.add(eLight);
+                            }
                         }
 
                         // Decoração visual de lâmpadas (barato pra GPU, não tem cálculo de luz)
@@ -553,6 +573,7 @@
                 this.bottleCharges = 3;
                 this.scraps = 0;
                 this.isDead = false;
+                this.godMode = false; // Modo Imortal ADM
 
                 // Não há mais lanterna! Apenas luz ambiente.
                 engine.scene.add(this.camera);
@@ -564,13 +585,67 @@
             }
 
             initListeners() {
-                window.addEventListener('keydown', (e) => this.handleKey(e.code, true));
+                window.addEventListener('keydown', (e) => {
+                    if (document.getElementById('admin-console').style.display !== 'block') {
+                        this.handleKey(e.code, true);
+                    }
+                    if (e.key === '/') {
+                        if (document.getElementById('admin-console').style.display === 'block') return;
+                        e.preventDefault();
+                        if (document.pointerLockElement) document.exitPointerLock();
+                        const consoleEl = document.getElementById('admin-console');
+                        consoleEl.style.display = 'block';
+                        const inputEl = document.getElementById('admin-input');
+                        inputEl.value = '/'; setTimeout(() => inputEl.focus(), 50);
+                    }
+                });
+
+                document.getElementById('admin-input').addEventListener('keydown', (e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                        this.executeAdminCommand(e.target.value);
+                        document.getElementById('admin-console').style.display = 'none';
+                        if (!this.isMobile) this.engine.renderer.domElement.requestPointerLock();
+                    }
+                    if (e.key === 'Escape') {
+                        document.getElementById('admin-console').style.display = 'none';
+                        if (!this.isMobile) this.engine.renderer.domElement.requestPointerLock();
+                    }
+                });
+
                 window.addEventListener('keyup', (e) => this.handleKey(e.code, false));
                 window.addEventListener('mousedown', () => this.isMouseDown = true);
                 window.addEventListener('mouseup', () => this.isMouseDown = false);
                 window.addEventListener('mousemove', (e) => this.onMouseMove(e));
 
                 if (this.isMobile) this.setupMobile();
+            }
+
+            executeAdminCommand(cmd) {
+                const args = cmd.trim().toLowerCase().split(' ');
+                if (args[0] === '/tp' && args[1] === 'terminal') {
+                    this.camera.position.set(27.5, this.alturaOlhosBase, 27.5);
+                    this.engine.interaction.showFloatingText("[ADM] Teleportado para o Terminal");
+                } else if (args[0] === '/tp' && args[1] === 'exit') {
+                    this.camera.position.set(302.5, this.alturaOlhosBase, 302.5);
+                    this.engine.interaction.showFloatingText("[ADM] Teleportado para a Porta de Pressão");
+                } else if (args[0] === '/resetworld') {
+                    this.engine.network.triggerGlobalReset();
+                } else if (args[0] === '/god') {
+                    this.godMode = !this.godMode;
+                    if(this.godMode) this.toxicity = 100;
+                    this.engine.interaction.showFloatingText("[ADM] God Mode: " + (this.godMode ? "ON" : "OFF"));
+                } else if (args[0] === '/give') {
+                    this.scraps = 5;
+                    this.updateUI();
+                    this.engine.interaction.showFloatingText("[ADM] +5 Placas de Circuito");
+                } else if (args[0] === '/speed') {
+                    this.moveSpeed = this.moveSpeed === 0.09 ? 0.3 : 0.09;
+                    this.engine.interaction.showFloatingText("[ADM] Velocidade: " + (this.moveSpeed === 0.3 ? "RÁPIDA" : "NORMAL"));
+                } else if (args[0] === '/purge') {
+                    this.engine.network.triggerGlobalPurge();
+                    this.engine.interaction.showFloatingText("[ADM] Evento The Purge Forçado!");
+                }
             }
 
             setupMobile() {
@@ -670,10 +745,12 @@
             update(colliders) {
                 if(this.isDead) return;
 
-                let drainRate = this.engine.worldManager.isPurgeActive ? 0.15 : 0.03;
-                this.toxicity -= drainRate;
-                if (this.toxicity <= 0) {
-                    this.isDead = true; document.exitPointerLock(); document.getElementById('dead-screen').style.display = 'flex';
+                if (!this.godMode) {
+                    let drainRate = this.engine.worldManager.isPurgeActive ? 0.15 : 0.03;
+                    this.toxicity -= drainRate;
+                    if (this.toxicity <= 0) {
+                        this.isDead = true; document.exitPointerLock(); document.getElementById('dead-screen').style.display = 'flex';
+                    }
                 }
                 this.updateUI();
 
@@ -759,6 +836,12 @@
                     this.db.ref('backrooms/events/purge').on('value', (snap) => {
                         if(snap.val() === true) this.engine.worldManager.triggerPurge();
                     });
+                    this.db.ref('backrooms/events/reset').on('value', (snap) => {
+                        if(snap.val() === true) {
+                            snap.ref.set(false);
+                            location.reload();
+                        }
+                    });
                 });
                 this.peer.on('connection', (conn) => { this.setupConnection(conn, "Equipe Alpha"); });
             }
@@ -791,6 +874,7 @@
             }
             sendExorcismEvent(pos) { this.db.ref('backrooms/events/exorcism').push({ sender: this.localId, x: pos.x, y: pos.y, z: pos.z }); }
             triggerGlobalPurge() { this.db.ref('backrooms/events/purge').set(true); }
+            triggerGlobalReset() { this.db.ref('backrooms/events/reset').set(true); }
         }
 
         class InteractionManager {
@@ -854,6 +938,16 @@
                 else if (data.type === 'door') {
                     data.open = !data.open; 
                     this.engine.worldManager.rebuildColliders(); 
+                }
+                else if (data.type === 'exit') {
+                    if (this.engine.worldManager.isPurgeActive) {
+                        document.getElementById('dead-screen').innerHTML = '<h2>SOBREVIVEU</h2><p style="font-size:16px; margin-top:10px;">Você escapou do Complexo de Exaustão.</p><button onclick="location.reload()" style="margin-top:20px; padding:10px; background:#333; color:white; border:none; cursor:pointer;">Sair</button>';
+                        document.getElementById('dead-screen').style.color = '#4caf50';
+                        document.getElementById('dead-screen').style.display = 'flex';
+                        document.exitPointerLock();
+                    } else {
+                        this.showFloatingText("A PORTA DE PRESSÃO ESTÁ TRANCADA. INICIE A EXAUSTÃO PRIMEIRO.");
+                    }
                 }
                 else if (data.type === 'terminal') {
                     if (this.engine.player.scraps >= 5) {
